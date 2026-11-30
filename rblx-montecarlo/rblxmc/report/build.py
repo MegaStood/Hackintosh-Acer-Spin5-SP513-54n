@@ -181,7 +181,7 @@ if UPD:
       <table>
         <caption>Bayesian update of the scenario weights on the observed price of {usd(UPD["price"])} at trading
         day {UPD["day"]}. Each scenario's likelihood is the density of its simulated day-{UPD["day"]} price at the
-        observation (Gaussian kernel in log space, {UPD["paths"]:,} paths); posterior ∝ prior × likelihood.
+        observation (Gaussian kernel in log space, {UPD["paths"]:,} paths); posterior ∝ prior × likelihood<sup>{UPD.get("temper", 1.0):g}</sup>{(" (untempered: " + " / ".join(f"{p*100:.0f}" for p in UPD["posterior_untempered"]) + ")") if UPD.get("temper", 1.0) != 1.0 and UPD.get("posterior_untempered") else ""}.
         The previous model put the observation at the {bl["percentile"]*100:.0f}th percentile of its blended
         3-month distribution (median {usd(bl["p50"])}, 90% range {usd(bl["p5"])} – {usd(bl["p95"])}).</caption>
         <thead><tr><th scope="col">Scenario</th><th scope="col" class="num">Prior</th>

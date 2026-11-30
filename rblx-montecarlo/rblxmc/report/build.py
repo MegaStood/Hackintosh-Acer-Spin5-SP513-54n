@@ -420,7 +420,7 @@ zg.append(f'<text class="ax axx kfoot" x="{ZL+ZPW/2:.1f}" y="{ZT+ZPH+36}">'
 ZOOM = "\n".join(zg)
 
 # ---------------- P vs Q: drift versus martingale ----------------
-MW, MH = 760, 280; ML2, MR2, MT2, MB2 = 52, 76, 18, 34
+MW, MH = 760, 280; ML2, MR2, MT2, MB2 = 52, 112, 18, 34   # right margin fits "Risk-neutral $nnn"
 MPW, MPH = MW-ML2-MR2, MH-MT2-MB2
 MS = PJ["measure"]; MWK = MS["weeks"]
 MLO, MHI = 20.0, 100.0

@@ -4,9 +4,35 @@ import json, math, os, sys
 D = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
 R = json.load(open(f"{D}/results.json"))
 S0 = R["spot"]; SC = R["scenarios"]; B = R["blend"]; RN = R["risk_neutral"]
+def pc(x): return f"{x*100:.1f}%"
+def usd(x): return f"${x:,.2f}"
 KEYS = ["bear", "base", "bull"]
 NAME = {"bear": "Bear", "base": "Base", "bull": "Bull"}
-THESIS = {
+REP = R.get("report") or {}
+LV = R.get("levels") or {"target": 48.32, "high": 70.0, "bars": [33.88, 25.0]}
+TARGET, HIGH, BARS = LV["target"], LV["high"], list(LV["bars"])
+LOW_T = R.get("street_low", 30.0)
+BAR_LABEL = {str(x): lbl for x, lbl in (REP.get("barrier_labels") or {}).items()}
+def bar_label(x):
+    return BAR_LABEL.get(f"{x:g}", BAR_LABEL.get(str(x), f"${x:g}"))
+BAR_KEY = {b: f"P_lt_b{i}" for i, b in enumerate(BARS)}
+TOUCH_KEY = {b: "P_touch_" + f"{b:g}".replace(".", "") for b in BARS}
+ASOF_LABEL = REP.get("asof_label", f'close, {R.get("asof", "")}')
+MCAP = R.get("mcap", 0.0)
+CFG0 = R.get("config") or {}
+NET_CASH0 = CFG0.get("net_cash0", 5.10); SHARES0 = CFG0.get("shares0", 0.710)
+CASHPS = NET_CASH0 / SHARES0; EV0 = R.get("ev0", S0 * SHARES0 - NET_CASH0)
+IV30 = CFG0.get("iv30", 0.57)
+NPATHS = R.get("npaths", 200_000)
+PRINT_HISTORY = REP.get("print_history", "RBLX fell 18% and 29% on its last two")
+NEXT_PRINT = REP.get("next_print_label", "the Q3 print on ~29 October")
+GUIDANCE_NOTE = REP.get("guidance_note",
+    "The FY2027 free cash flow anchors are extrapolations from a company that has explicitly "
+    "declined to forecast itself. The FY2026 range it did give is $1.05–1.28B, against $1.35B in 2025.")
+FOOTER_SOURCES = REP.get("footer_sources_html",
+    'prices as of the 31 Aug 2026 close · fundamentals from Roblox\'s Q1 and Q2 2026 reports and the '
+    '<a href="https://www.sec.gov/Archives/edgar/data/0001315098/000162828026051059/ex991-robloxq22026earnin.htm">Q2 2026 8-K</a>')
+THESIS_DEFAULT = {
  "bear": "The age check permanently shrank the funnel. Under-13 monetisation never "
          "recovers, more markets copy the mandate, organic sign-ups keep sliding and the "
          "securities class action drags into 2027. Bookings decline year over year and "
@@ -20,6 +46,7 @@ THESIS = {
          "and the 36% revenue growth already printing in Q2 converts into bookings "
          "re-acceleration. Free cash flow scales to $1.9B and the multiple re-rates.",
 }
+THESIS = {k: (SC[k].get("thesis") or THESIS_DEFAULT[k]) for k in KEYS}
 
 # ---------------------------------------------------------------- fan panels
 YMIN, YMAX = 8.0, 240.0
@@ -102,6 +129,72 @@ CFGD = R["config"]
 SCHED = SC["base"].get("schedule", [R.get("frac_q3", 0.4)])
 SCHED_TXT = " / ".join(f"{x*100:.0f}%" for x in SCHED)
 SCHED_REST = (1 - sum(SCHED)) * 100
+WEIGHTS_TXT = " / ".join(f"{SC[k]['prob']*100:.0f}" for k in KEYS)
+ANCHOR_VS_STREET = ("within a dollar of" if abs(W_ANCHOR - TARGET) < 1 else
+                    f"{abs(W_ANCHOR-TARGET):.0f} dollars {'above' if W_ANCHOR > TARGET else 'below'}")
+WEIGHTS_LIMIT_TXT = REP.get("weights_limit_txt",
+    f"Nothing in the data fixes {WEIGHTS_TXT}. They are the single most consequential input and they are not estimated from anything.")
+LEVF = EV0 / (EV0 + NET_CASH0)
+GAP_EQ_LO = min(SC[k]["earn_sd"] for k in KEYS) * LEVF * 100
+GAP_EQ_HI = max(SC[k]["earn_sd"] for k in KEYS) * LEVF * 100
+_la = [math.log(SC[k]["px_anchor"] / S0) for k in KEYS]; _pw = [SC[k]["prob"] for k in KEYS]
+_m = sum(a * w for a, w in zip(_la, _pw))
+ACROSS_SD = math.sqrt(sum(w * (a - _m) ** 2 for a, w in zip(_la, _pw)))
+SETUP_HTML = "\n  ".join(f"<p>{p}</p>" for p in REP.get("setup_html", [])) if REP.get("setup_html") else ""
+DEFAULT_SETUP = """<p>Roblox made age verification mandatory for chat in January 2026. By the Q1 print on
+  30 April only 51% of daily actives had verified, organic sign-ups had slowed and app-store
+  ratings had fallen — and management cut full-year bookings guidance by about $900M at the
+  midpoint, taking growth from 24% to 10%. The stock fell 18% that day and roughly $6.7B of
+  market value went with it. A securities class action followed.</p>
+  <p>Q2 made the split sharper rather than settling it. Revenue grew <b>36%</b> to $1.5B, free
+  cash flow grew <b>66%</b> to $294M and DAUs reached 123 million (+10% year over year, but a third
+  straight sequential decline from the 152M peak in late 2025) — while bookings, the leading
+  indicator, grew just <b>8%</b>, and Q3 bookings were guided to a <b>14–18% year-over-year
+  decline</b>. Management then withdrew full-year guidance entirely.</p>
+  <p>That combination — accelerating reported revenue, collapsing forward bookings, no guidance —
+  is why a single price target is close to meaningless here. The distribution is genuinely
+  bimodal, so the honest output is a distribution.</p>"""
+# ---- optional "Update" section: Bayesian weight update on an observed price (rblxmc.update)
+UPD = R.get("update")
+UPDATE_HTML = ""
+if UPD:
+    rows = ""
+    for r_ in UPD["scenarios"]:
+        rows += (f'<tr><th scope="row">{NAME.get(r_["key"], r_["key"])}</th>'
+                 f'<td class="num">{r_["prior"]*100:.0f}%</td>'
+                 f'<td class="num">{usd(r_["p3m_median"])}</td>'
+                 f'<td class="num">{usd(r_["p3m_p5"])} – {usd(r_["p3m_p95"])}</td>'
+                 f'<td class="num">{r_["percentile"]*100:.0f}th</td>'
+                 f'<td class="num">{r_["likelihood_ratio_vs_base"]:.2f}×</td>'
+                 f'<td class="num blend">{r_["posterior"]*100:.0f}%</td></tr>')
+    bl = UPD["blend"]
+    paras_u = "\n    ".join(f"<p>{p}</p>" for p in REP.get("update_html", []))
+    UPDATE_HTML = f"""
+<section>
+  <div class="sechead"><h2>{REP.get("update_head", "What the last three months told the model")}</h2>
+    <span class="eyebrow">Update</span></div>
+  <div class="col">
+    {paras_u}
+  </div>
+  <div class="panel" style="margin-top:22px">
+    <div class="tblwrap">
+      <table>
+        <caption>Bayesian update of the scenario weights on the observed price of {usd(UPD["price"])} at trading
+        day {UPD["day"]}. Each scenario's likelihood is the density of its simulated day-{UPD["day"]} price at the
+        observation (Gaussian kernel in log space, {UPD["paths"]:,} paths); posterior ∝ prior × likelihood.
+        The previous model put the observation at the {bl["percentile"]*100:.0f}th percentile of its blended
+        3-month distribution (median {usd(bl["p50"])}, 90% range {usd(bl["p5"])} – {usd(bl["p95"])}).</caption>
+        <thead><tr><th scope="col">Scenario</th><th scope="col" class="num">Prior</th>
+          <th scope="col" class="num">3-month median</th><th scope="col" class="num">3-month 90% range</th>
+          <th scope="col" class="num">Observation pct</th><th scope="col" class="num">Likelihood vs base</th>
+          <th scope="col" class="num">Posterior</th></tr></thead>
+        <tbody>{rows}</tbody>
+      </table>
+    </div>
+  </div>
+</section>
+"""
+
 EVENT_IV = (0.57**2 + 4 * (SC["base"]["earn_sd"] * R["evps0"] / S0) ** 2) ** 0.5
 
 
@@ -128,17 +221,16 @@ for r in R["wsens"]:
                    f'<td class="num">{usd(r["median"])}</td>'
                    f'<td class="num">{r["med_ret"]*100:+.1f}%</td>'
                    f'<td class="num">{pc(r["P_gain"])}</td>'
-                   f'<td class="num">{pc(r["P_gt_4832"])}</td>'
+                   f'<td class="num">{pc(r["P_gt_target"])}</td>'
                    f'<td class="num">{pc(r["P_halved"])}</td></tr>')
 
-PROWS = [("P_gain", "Finishes above today’s $40.86"),
-         ("P_gt_4832", "Clears the $48.32 street average target"),
-         ("P_gt_70", "Clears the $70 street high target"),
+PROWS = [("P_gain", f"Finishes above today’s {usd(S0)}"),
+         ("P_gt_target", f"Clears the {usd(TARGET)} street average target"),
+         ("P_gt_high", f"Clears the ${HIGH:g} street high target"),
          ("P_gt_100", "Trades above $100"),
-         ("P_doubled", "Doubles"),
-         ("P_lt_3388", "Below the $33.88 52-week low"),
-         ("P_lt_25", "Below $25"),
-         ("P_lt_20", "Below $20"),
+         ("P_doubled", "Doubles")] + \
+        [(BAR_KEY[bb], f"Below {bar_label(bb)}") for bb in BARS] + \
+        [("P_lt_20", "Below $20"),
          ("P_halved", "Halves")]
 prob_rows = ""
 for kk, lbl in PROWS:
@@ -600,19 +692,17 @@ footer a {{ color:var(--navy); }}
 
 <header class="top"><div class="wrap">
   <div class="ticker">
-    <span class="sym">NYSE · RBLX</span>
-    <span class="px">$40.86</span>
-    <span class="meta">close, 31 Aug 2026 · 52-week range $33.88 – $142.00 · $29.0B market cap</span>
+    <span class="sym">{REP.get("ticker_label", "NYSE · RBLX")}</span>
+    <span class="px">{usd(S0)}</span>
+    <span class="meta">{ASOF_LABEL} · 52-week range {REP.get("range52", "$33.88 – $142.00")} · ${MCAP:.1f}B market cap</span>
   </div>
-  <h1>Three futures for Roblox, priced 200,000 times each</h1>
-  <p class="standfirst">A jump-diffusion Monte Carlo over the next twelve months, anchored to
-  three fundamental cases for what the mandatory age check did to the business. The model says
-  the stock is close to <em>a coin flip with a very long left tail</em>.</p>
+  <h1>{REP.get("headline", f"Three futures for Roblox, priced {NPATHS:,} times each")}</h1>
+  <p class="standfirst">{REP.get("standfirst_html", "A jump-diffusion Monte Carlo over the next twelve months, anchored to three fundamental cases for what the mandatory age check did to the business. The model says the stock is close to <em>a coin flip with a very long left tail</em>.")}</p>
   <div class="verdict">
     <div class="stat"><span>Blended median, 12 months</span><b>{usd(B["p50"])}</b>
       <span class="sub">{B["med_ret"]*100:+.1f}% vs. spot</span></div>
     <div class="stat"><span>Probability of any gain</span><b>{pc(B["P_gain"])}</b>
-      <span class="sub">{pc(B["P_gt_4832"])} clear the $48.32 target</span></div>
+      <span class="sub">{pc(B["P_gt_target"])} clear the {usd(TARGET)} target</span></div>
     <div class="stat"><span>90% outcome range</span><b>{usd(B["p5"])}–{usd(B["p95"])}</b>
       <span class="sub">5th to 95th percentile</span></div>
     <div class="stat"><span>Expected shortfall (worst 5%)</span><b>{B["CVaR95"]*100:.0f}%</b>
@@ -621,39 +711,27 @@ footer a {{ color:var(--navy); }}
 </div></header>
 
 <div class="wrap">
-
+{UPDATE_HTML}
 <section>
-  <div class="sechead"><h2>Why this is a scenario problem, not a forecast</h2>
+  <div class="sechead"><h2>{REP.get("setup_head", "Why this is a scenario problem, not a forecast")}</h2>
     <span class="eyebrow">Setup</span></div>
   <div class="col">
-  <p>Roblox made age verification mandatory for chat in January 2026. By the Q1 print on
-  30 April only 51% of daily actives had verified, organic sign-ups had slowed and app-store
-  ratings had fallen — and management cut full-year bookings guidance by about $900M at the
-  midpoint, taking growth from 24% to 10%. The stock fell 18% that day and roughly $6.7B of
-  market value went with it. A securities class action followed.</p>
-  <p>Q2 made the split sharper rather than settling it. Revenue grew <b>36%</b> to $1.5B, free
-  cash flow grew <b>66%</b> to $294M and DAUs reached 123 million (+10% year over year, but a third
-  straight sequential decline from the 152M peak in late 2025) — while bookings, the leading
-  indicator, grew just <b>8%</b>, and Q3 bookings were guided to a <b>14–18% year-over-year
-  decline</b>. Management then withdrew full-year guidance entirely.</p>
-  <p>That combination — accelerating reported revenue, collapsing forward bookings, no guidance —
-  is why a single price target is close to meaningless here. The distribution is genuinely
-  bimodal, so the honest output is a distribution.</p>
+  {SETUP_HTML if SETUP_HTML else DEFAULT_SETUP}
   </div>
 </section>
+
 
 <section>
   <div class="sechead"><h2>The three cases</h2><span class="eyebrow">Anchors</span></div>
   <p class="lede">Each scenario is anchored to a fundamental value — FY2027 free cash flow times
-  an exit multiple, plus the $5.1B of net cash — rather than to a drift assumption pulled from
+  an exit multiple, plus the ${NET_CASH0:.1f}B of net cash — rather than to a drift assumption pulled from
   thin air. The simulation is then centred on that anchor.</p>
   <div class="cards">{cards}</div>
   <div class="callout">
     <h3>The weights are the real assumption</h3>
-    <p>35 / 45 / 20 across bear, base and bull produces a probability-weighted anchor of
-    <b>{usd(W_ANCHOR)}</b> — within a dollar of the $48.32 street average, and inside the $30–$70
-    range of published targets. That agreement is a sanity check on the weights, not evidence they
-    are right. The table below is the honest error bar: across plausible weight sets the blended
+    <p>{WEIGHTS_TXT} across bear, base and bull produces a probability-weighted anchor of
+    <b>{usd(W_ANCHOR)}</b> — {ANCHOR_VS_STREET} the {usd(TARGET)} street average, and {("inside" if LOW_T <= W_ANCHOR <= HIGH else "outside")} the ${LOW_T:g}–${HIGH:g}
+    range of published targets. {("That agreement is a sanity check on the weights, not evidence they are right." if abs(W_ANCHOR-TARGET) < 3 else "The gap is the model disagreeing with the street, and the weights are where that disagreement lives.")} The table below is the honest error bar: across plausible weight sets the blended
     median swings from double-digit loss to double-digit gain, a wider band than any other input
     produces.</p>
   </div>
@@ -664,7 +742,7 @@ footer a {{ color:var(--navy); }}
         (bear / base / bull). Nothing is re-simulated — only the probabilities change.</caption>
         <thead><tr><th scope="col">Weights</th><th scope="col" class="num">Median</th>
           <th scope="col" class="num">vs. spot</th><th scope="col" class="num">P(gain)</th>
-          <th scope="col" class="num">P(&gt;$48.32)</th><th scope="col" class="num">P(halved)</th></tr></thead>
+          <th scope="col" class="num">P(&gt;{usd(TARGET)})</th><th scope="col" class="num">P(halved)</th></tr></thead>
         <tbody>{wsens_rows}</tbody>
       </table>
     </div>
@@ -682,16 +760,16 @@ footer a {{ color:var(--navy); }}
       <span><i style="background:var(--bear)"></i>Bear median</span>
       <span><i style="background:var(--base)"></i>Base median</span>
       <span><i style="background:var(--bull)"></i>Bull median</span>
-      <span><i class="ln"></i>Today's $40.86</span>
+      <span><i class="ln"></i>Today's {usd(S0)}</span>
       <span><i class="tk"></i>Earnings date</span>
     </div>
     <p class="note">Even the bull case spends time underwater: it has a
-    {pc(SC["bull"]["P_touch_3388"])} chance of touching the 52-week low at some point in the year.
-    In the bear case that rises to {pc(SC["bear"]["P_touch_3388"])}, with a
-    {pc(SC["bear"]["P_touch_25"])} chance of trading below $25. (Touch probabilities include an approximate Brownian-bridge
+    {pc(SC["bull"][TOUCH_KEY[BARS[0]]])} chance of touching {bar_label(BARS[0])} at some point in the year.
+    In the bear case that rises to {pc(SC["bear"][TOUCH_KEY[BARS[0]]])}, with a
+    {pc(SC["bear"][TOUCH_KEY[BARS[-1]]])} chance of trading below {bar_label(BARS[-1])}. (Touch probabilities include an approximate Brownian-bridge
     correction for intraday crossings on the diffusion leg; on daily closes alone they run about
-    one point lower. Note the visible kink at the first earnings tick — that is the Q3 print
-    carrying 40% of each scenario's repricing.)</p>
+    one point lower. Note the visible kink at the first earnings tick — that is {NEXT_PRINT}
+    carrying {SCHED[0]*100:.0f}% of each scenario's repricing.)</p>
   </div>
 </section>
 
@@ -722,7 +800,7 @@ footer a {{ color:var(--navy); }}
     <div class="tblwrap">
       <table>
         <caption>Probability of each outcome twelve months out. The market column is a
-        risk-neutral lognormal at the quoted 57% implied volatility (a 30-day quote, flat — no
+        risk-neutral lognormal at the quoted {IV30*100:.0f}% implied volatility (a 30-day quote, flat — no
         skew, no earnings term structure) — what short-dated options are pricing, not a
         forecast.</caption>
         <thead><tr><th scope="col">Outcome</th>
@@ -749,9 +827,9 @@ footer a {{ color:var(--navy); }}
     <div class="tblwrap">
       <table>
         <caption>Median price by horizon, with the 5th–95th percentile range beneath. The
-        3-month column already carries 40% of each scenario's repricing, delivered by the Q3
-        print; the remaining 60% accrues evenly, and the ranges widen roughly with the square
-        root of time.</caption>
+        3-month column already carries {SCHED[0]*100:.0f}% of each scenario's repricing, delivered by
+        the first print; the remaining {SCHED_REST:.0f}% is spread over the later prints and the
+        diffusion, and the ranges widen roughly with the square root of time.</caption>
         <thead><tr><th scope="col">Horizon</th>
           <th scope="col" class="num cbear">Bear</th><th scope="col" class="num cbase">Base</th>
           <th scope="col" class="num cbull">Bull</th></tr></thead>
@@ -810,26 +888,26 @@ footer a {{ color:var(--navy); }}
   <div class="sechead"><h2>What the model does</h2><span class="eyebrow">Method</span></div>
   <ul class="limits">
     <li><b>It diffuses enterprise value, not the share price.</b>
-    Roblox holds $5.1B of net cash — $7.18 a share — against a $23.9B enterprise value. A plain
+    Roblox holds ${NET_CASH0:.1f}B of net cash — ${CASHPS:.2f} a share — against a ${EV0:.1f}B enterprise value. A plain
     geometric Brownian motion on the equity lets the price wander toward zero, which is not a
     real outcome for a company still generating over $1B of free cash flow. Modelling the
     operating value instead puts an economic floor under the equity, and gives an <i>inverse</i>
     leverage effect: the cash floor damps equity volatility as the stock falls toward cash and
-    amplifies it on rallies (equity vol ≈ EV vol × EV⁄(EV+cash), about ×0.82 at spot) — one reason
+    amplifies it on rallies (equity vol ≈ EV vol × EV⁄(EV+cash), about ×{EV0/(EV0+NET_CASH0):.2f} at spot) — one reason
     the terminal equity distribution is positively skewed. The share count is also not frozen:
-    it grows 2.5% over the year, the assumed net issuance after buybacks.</li>
+    it grows {CFGD["dilution"]*100:.1f}% over the year, the assumed net issuance after buybacks.</li>
     <li><b>Jumps shape the path, not the endpoint.</b>
-    Four scheduled earnings gaps a year, sized so a one-sigma gap is 17–19% of the share price —
-    calibrated to the realized prints (RBLX fell 18% and 29% on its last two) and drawn from a
+    Four scheduled earnings gaps a year, sized so a one-sigma gap is {GAP_EQ_LO:.0f}–{GAP_EQ_HI:.0f}% of the share price —
+    calibrated to the realized prints ({PRINT_HISTORY}) and drawn from a
     Student-t({CFGD["gap_nu"]}) rather than a Gaussian — plus
     Poisson headline jumps for regulatory and legal news, on top of Student-t diffusion shocks.
     This makes the <i>daily</i> return distribution realistically fat-tailed and left-skewed — which
     is what drives the drawdown and touch-probability numbers. It does almost nothing to the
     twelve-month distribution, for reasons set out in the next section.</li>
     <li><b>Volatility is decomposed, not double-counted.</b>
-    The spread between the three anchors alone contributes 47% annualised log-volatility, and the
+    The spread between the three anchors alone contributes {ACROSS_SD*100:.0f}% annualised log-volatility, and the
     within-scenario volatility is sized so the blended total lands at {pc(B["realised_vol"])}.
-    Two things to hold in mind when comparing that with the quoted 57% implied volatility: the
+    Two things to hold in mind when comparing that with the quoted {IV30*100:.0f}% implied volatility: the
     quote is a <i>30-day</i> number covering a window with no earnings print in it, and adding the
     model's four gaps to it gives an event-consistent one-year level near {EVENT_IV*100:.0f}% — so
     the blend sits <i>at</i> the market's event-adjusted level, not above it. Cutting the other
@@ -839,9 +917,9 @@ footer a {{ color:var(--navy); }}
     <li><b>Drift is calibrated, not assumed — and most of it lands on the prints.</b>
     Each scenario's drift is solved so the median terminal enterprise value equals its
     fundamental anchor, with the expected headline-jump contribution netted out. Repricing does
-    not accrue evenly in reality: with guidance withdrawn, the prints are the information events.
+    not accrue evenly in reality: the prints are the information events.
     So the model delivers {SCHED_TXT} of each scenario's log-repricing as the <i>means</i> of the
-    four earnings gaps ({SC["bear"]["q3_mean"]*100:+.0f}% at the Q3 print in the bear case,
+    four earnings gaps ({SC["bear"]["q3_mean"]*100:+.0f}% at the first print in the bear case,
     {SC["bull"]["q3_mean"]*100:+.0f}% in the bull) and spreads the remaining {SCHED_REST:.0f}%
     across the year. The 12-month median is unchanged by this; the 3-month distributions and the
     drawdown numbers are not.</li>
@@ -874,7 +952,7 @@ footer a {{ color:var(--navy); }}
     <h3>What the total volatility does — and doesn't — rest on</h3>
     <p>The between-scenario spread is a fundamental judgement, not a volatility calibration, and
     once the four gaps are sized to the realized prints the day-to-day diffusion left inside each
-    scenario is calm — roughly 30% annualised in equity terms between prints, well below the 57%
+    scenario is calm — roughly {SC["base"]["sigma"]*EV0/(EV0+NET_CASH0)*100:.0f}% annualised in equity terms between prints, well below the {IV30*100:.0f}%
     the market quotes for the next print-free month. The model's answer is that much of what
     options price as daily noise is, in a fixed-regime mixture, carried instead as the distance
     between the three medians. That is a defensible structure and an unverifiable calibration, so
@@ -896,8 +974,8 @@ footer a {{ color:var(--navy); }}
   </div>
   <div class="callout">
     <h3>Reading the market column</h3>
-    <p>The risk-neutral median of {usd(RN["p50"])} sits <i>below</i> today's price. That is not
-    the options market forecasting a decline — it is the −σ²⁄2 term in a lognormal with 57%
+    <p>The risk-neutral median of {usd(RN["p50"])} sits <i>{("below" if RN["p50"] < S0 else "near")}</i> today's price. That is not
+    the options market forecasting a decline — it is the −σ²⁄2 term in a lognormal with {IV30*100:.0f}%
     volatility, and the absence of any equity risk premium under the risk-neutral measure. Use
     it to judge whether this scenario set is wider or narrower than what is priced, not as a
     competing target. Two statements are both true and easy to confuse. Measured as spread
@@ -1001,14 +1079,11 @@ footer a {{ color:var(--navy); }}
 <section>
   <div class="sechead"><h2>Where this could be wrong</h2><span class="eyebrow">Limits</span></div>
   <ul class="limits">
-    <li><b>The weights are a judgement call.</b> Nothing in the data fixes 35/45/20. They are the
-    single most consequential input and they are not estimated from anything.</li>
+    <li><b>The weights are a judgement call.</b> {WEIGHTS_LIMIT_TXT}</li>
     <li><b>Exit multiples are assumed, and they move with the cases.</b> Pairing a low FCF number
     with a low multiple and a high one with a high multiple widens the spread deliberately —
     which is how multiples behave in practice, but it does compound the two assumptions.</li>
-    <li><b>Guidance is withdrawn.</b> The FY2027 free cash flow anchors are extrapolations from a
-    company that has explicitly declined to forecast itself. The FY2026 range it did give is
-    $1.05–1.28B, against $1.35B in 2025.</li>
+    <li><b>{REP.get("guidance_head", "Guidance is withdrawn.")}</b> {GUIDANCE_NOTE}</li>
     <li><b>The repricing schedule ({SCHED_TXT} across the four prints) is a stated guess.</b>
     How much of the year's repricing each print delivers is unknowable in advance; it sets the
     scenario divergence at three months and the depth of the early drawdowns, not the 12-month
@@ -1020,13 +1095,14 @@ footer a {{ color:var(--navy); }}
     ({SC["base"]["factors"]["macro_logsd"]*100:.0f}% and ~{SC["base"]["factors"]["lit_expected_drag"]*100:.0f}% of
     value respectively in the base case) but neither is validated. <code>rblxmc.calibrate</code>
     fits the rate beta from a yield series when one is supplied.</li>
-    <li><b>Dilution is a guess.</b> Terminal values are divided by a share count 2.5% higher than
-    today's — an assumption about how far the $3B buyback offsets ~$1B/yr of stock-based
+    <li><b>Dilution is a guess.</b> Terminal values are divided by a share count {CFGD["dilution"]*100:.1f}% higher than
+    today's — an assumption about how far the buyback offsets ~$1B/yr of stock-based
     compensation. Each additional point of net issuance takes roughly one percent off every price
     percentile on this page.</li>
-    <li><b>No path dependency between scenarios.</b> In reality a bad Q3 print would raise the
+    <li><b>No path dependency between scenarios.</b> In reality a bad print would raise the
     probability of the bear case, not just move the price within it. This model fixes the regime
-    at the start and only diffuses within it.</li>
+    at the start and only diffuses within it — the weights are updated between runs
+    (<code>rblxmc.update</code>), not inside one.</li>
     <li><b>The tail shape at twelve months is close to lognormal.</b> The jump machinery makes the
     daily process realistic but is largely averaged away by the annual horizon, so the extreme
     percentiles rest on the volatility and the scenario spread rather than on any modelled
@@ -1037,9 +1113,7 @@ footer a {{ color:var(--navy); }}
 </section>
 
 <footer>
-  200,000 paths per scenario, 252 daily steps, seed 20260901 · prices as of the 31 Aug 2026 close ·
-  fundamentals from Roblox's Q1 and Q2 2026 reports and the
-  <a href="https://www.sec.gov/Archives/edgar/data/0001315098/000162828026051059/ex991-robloxq22026earnin.htm">Q2 2026 8-K</a> ·
+  {NPATHS:,} paths per scenario, {CFGD.get("n_steps", 252)} daily steps, seed 20260901 · {FOOTER_SOURCES} ·
   implied volatility from Barchart · not investment advice.
 </footer>
 </div>'''

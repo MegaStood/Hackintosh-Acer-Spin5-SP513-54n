@@ -10,7 +10,12 @@ def _key(x: float) -> str:
     return f"{x:g}".replace(".", "")
 
 
-def summary(x: np.ndarray, spot: float, street_avg: float = 48.32) -> dict:
+def summary(x: np.ndarray, spot: float, levels: dict | None = None) -> dict:
+    """levels = {"target": street avg, "high": street high, "bars": [barrier prices...]}"""
+    lv = levels or {}
+    target = float(lv.get("target", 48.32))
+    high = float(lv.get("high", 70.0))
+    bars = list(lv.get("bars", [33.88, 25.0]))
     x = np.asarray(x, dtype=np.float64)
     d = {f"p{p}": float(np.percentile(x, p)) for p in PCTS}
     q5 = np.percentile(x, 5)
@@ -19,11 +24,9 @@ def summary(x: np.ndarray, spot: float, street_avg: float = 48.32) -> dict:
         exp_ret=float(x.mean() / spot - 1),
         med_ret=float(np.median(x) / spot - 1),
         P_gain=float((x > spot).mean()),
-        P_gt_4832=float((x > street_avg).mean()),
-        P_gt_70=float((x > 70).mean()),
+        P_gt_target=float((x > target).mean()),
+        P_gt_high=float((x > high).mean()),
         P_gt_100=float((x > 100).mean()),
-        P_lt_3388=float((x < 33.88).mean()),
-        P_lt_25=float((x < 25).mean()),
         P_lt_20=float((x < 20).mean()),
         P_halved=float((x < spot / 2).mean()),
         P_doubled=float((x > 2 * spot).mean()),
@@ -31,6 +34,8 @@ def summary(x: np.ndarray, spot: float, street_avg: float = 48.32) -> dict:
         CVaR95=float(x[x <= q5].mean() / spot - 1),
         realised_vol=float(np.std(np.log(x / spot))),
     )
+    for i, b in enumerate(bars):
+        d[f"P_lt_b{i}"] = float((x < b).mean())
     return d
 
 
@@ -57,7 +62,8 @@ def mixture_sample(parts: list[np.ndarray], weights, n: int, rng: np.random.Gene
     return out
 
 
-def weighted_stats(parts: list[np.ndarray], weights, spot: float, street_avg: float) -> dict:
+def weighted_stats(parts: list[np.ndarray], weights, spot: float, levels: dict | None = None) -> dict:
+    street_avg = float((levels or {}).get("target", 48.32))
     """Exact weighted quantiles/probabilities over pooled per-scenario terminals."""
     x = np.concatenate(parts)
     w = np.concatenate([np.full(len(p), wi / len(p)) for p, wi in zip(parts, weights)])
@@ -74,10 +80,10 @@ def weighted_stats(parts: list[np.ndarray], weights, spot: float, street_avg: fl
     med = q(0.5)
     return dict(
         median=med, med_ret=med / spot - 1, p5=q(0.05), p50=med, p95=q(0.95), logvol=logvol,
-        P_gain=pgt(spot), P_gt_4832=pgt(street_avg), P_halved=float(w[x < spot / 2].sum() / tot),
+        P_gain=pgt(spot), P_gt_target=pgt(street_avg), P_halved=float(w[x < spot / 2].sum() / tot),
     )
 
 
-def risk_neutral(spot: float, r: float, iv: float, t: float, n: int, rng: np.random.Generator, street_avg: float) -> dict:
+def risk_neutral(spot: float, r: float, iv: float, t: float, n: int, rng: np.random.Generator, levels: dict | None = None) -> dict:
     x = spot * np.exp((r - 0.5 * iv ** 2) * t + iv * np.sqrt(t) * rng.standard_normal(n))
-    return summary(x, spot, street_avg) | {"iv": float(iv)}
+    return summary(x, spot, levels) | {"iv": float(iv)}

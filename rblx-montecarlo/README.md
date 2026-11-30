@@ -16,6 +16,7 @@ reviewer would ask for after reading the first report:
 | Brownian-bridge path stats | touch probabilities and drawdowns with intraday crossings | — |
 | `calibrate` | fits every shock parameter from a price CSV (or yfinance) | — |
 | `backtest` | rolling PIT / coverage test of the engine's 1-week / 1-month / 3-month bands | — |
+| `update` | Bayesian re-weighting of the scenarios on an observed price (and optionally the print-day move), with a tempering exponent; writes the posterior into a new config | — |
 
 One code path, written in PyTorch, runs on a laptop CPU, one Spark, or N Sparks under `torchrun`.
 
@@ -37,7 +38,7 @@ pip install -e ".[test,data]"
 
 Anywhere without a GPU: `pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -e .`
 
-## The three commands
+## The four commands
 
 ```bash
 # 1. calibrate the shock parameters from history (anchors/weights are copied through)
@@ -54,7 +55,21 @@ python -m rblxmc.backtest --ticker RBLX --config configs/rblx_calibrated.toml \
 # 3. run the valuation and build the report
 python -m rblxmc.run --config configs/rblx_calibrated.toml --paths 2000000 --out out
 open out/rblx-monte-carlo.html
+
+# 4. later: re-weight the scenarios on what the price did, without re-arguing the anchors
+cp configs/rblx_2026-09.toml configs/rblx_new.toml      # then edit spot / cash / shares / dates / [report]
+python -m rblxmc.update --config configs/rblx_2026-09.toml --day 62 --price 57.38 \
+    --temper 0.5 [--print-move -0.199] --write-toml configs/rblx_new.toml
+python -m rblxmc.run --config configs/rblx_new.toml --paths 2000000 --out out-new
 ```
+
+`update` simulates the *old* config forward to the observation day, evaluates each scenario's
+likelihood of the observed price (Gaussian kernel in log space) and sets each scenario's
+`prob` in the new config to `prior × likelihood^temper`, normalised; the `[update]` table it
+writes is rendered by the report as an "Update" section with the scorecard. `--print-move`
+conditions on the first print-day move as well (joint 2-D kernel). Note that the two can
+disagree badly when the path contains moves the within-scenario dynamics cannot produce — the
+Nov-2026 update is the worked example: the −20% print said bear, the $57 level said bull.
 
 On a Spark step 3 takes seconds at 2M paths/scenario (`--chunk` defaults to 1M on CUDA);
 20M paths is a couple of minutes. Two Sparks over the ConnectX-7 link:
@@ -71,7 +86,10 @@ for bit-level comparison with the NumPy reference · `--device cpu` to force the
 
 ## What is judgment and what is fitted
 
-Everything is in `configs/rblx_2026-09.toml`, grouped and commented. Fitted by `calibrate`:
+Everything is in `configs/rblx_2026-09.toml` (as of 31 Aug 2026) and `configs/rblx_2026-11.toml`
+(as of 27 Nov 2026, posterior weights), grouped and commented. The `[report]` table holds every
+date-specific sentence the HTML uses (masthead, setup paragraphs, print history, next print,
+guidance note, barrier labels, footer), so a new as-of date is a new config, not a code change. Fitted by `calibrate`:
 diffusion σ (overall and by drawdown/normal regime), earnings-gap sd and dof, headline-jump
 intensity / mean / sd, Student-t dof, GARCH α β γ, and — with a yield series — the rate
 duration, vol, mean reversion and correlation. Judgment, copied through: the scenario anchors
@@ -105,7 +123,8 @@ rblxmc/distributed.py   torch.distributed init / split / gather
 rblxmc/run.py           CLI; results.json (+ weights and shock-scale sensitivity tables)
 rblxmc/aux.py           chart data (t vs Gaussian, kurtosis by horizon, path anatomy, P vs Q)
 rblxmc/report/build.py  results.json + tails.json + path.json -> rblx-monte-carlo.html
-configs/                RBLX 2026-09 parameter set (judgment); calibrate writes the fitted twin
+rblxmc/update.py        Bayesian scenario re-weighting on an observed price; writes [update] + probs
+configs/                RBLX 2026-09 (judgment) and 2026-11 (posterior) parameter sets; calibrate writes fitted twins
 scripts/                run_single.sh · run_cluster.sh · run_slurm.sbatch
 reference/              the original NumPy scripts (v3) the engine was validated against
 tests/                  pytest suite (~2 min on CPU)

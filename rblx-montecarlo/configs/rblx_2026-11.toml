@@ -1,0 +1,201 @@
+# RBLX as of the 2026-11-27 close (last confirmed close before the 2026-11-30 update).
+# Scenario weights are the Bayesian posterior written by rblxmc.update (table at the end
+# of this file); anchors are the Aug-31 anchors with the Q3-2026 balance sheet and share count.
+
+[model]
+asof        = "2026-11-27"
+spot        = 57.38        # NYSE close Fri 2026-11-27 (after-hours $57.90)
+shares0     = 0.7157       # bn: 671.3M Class A + 44.4M Class B, 10-Q cover 2026-10-15
+net_cash0   = 5.20         # $bn: $6.2B cash+investments less $0.99B notes, 9/30/26
+dilution    = 0.025        # net issuance after buybacks ($200M/qtr pace, $2.4B authorization left)
+repricing   = [0.40, 0.20, 0.10, 0.05]   # share of each scenario's log-repricing delivered at each print
+frac_q3     = 0.40
+garch_alpha = 0.06
+garch_beta  = 0.90
+garch_gamma = 0.04
+gap_nu      = 5            # earnings gaps are Student-t(5): the last three prints were -18%, -29%, -18%
+horizon_years = 1.0
+n_steps     = 252
+earn_days   = [45, 108, 166, 230]   # gap increments landing on the ~Feb-5, ~May-6, ~Jul-30, ~Oct-29 2027 closes (dates inferred from cadence, not announced)
+nu          = 6
+rf          = 0.04         # unchanged from Aug; the autumn FOMC decisions were not verified in this update
+iv30        = 0.70         # 30-day implied vol late Nov 2026 (AlphaQuery 67%, OptionCharts 74%)
+barriers    = [42.99, 33.88]        # post-print close of 2026-10-30; 52-week low (2026-07-31)
+street_avg  = 53.42        # MarketBeat consensus 12-month target, 2026-11-23
+street_high = 100.0
+street_low  = 33.0
+hist_bins   = 90
+hist_range  = [0.0, 180.0]
+band_stride = 5
+vsens_factors = [0.75, 1.0, 1.25]
+
+# sigma / earn_sd / js act on ENTERPRISE VALUE; the cash cushion damps them by
+# EV/(EV+cash) ~ 0.87 in equity terms at the new spot (EV is now $35.9B vs $5.2B cash).
+
+[macro]
+rate_duration = 8.0
+rate_kappa    = 0.5
+rate_vol      = 0.009
+rate_rho      = -0.30
+
+[fundamentals]
+fund_sd = 0.08
+
+[litigation]
+# Roblox accrued $49M of state legal settlements in Q3 and $140M in the first nine months of
+# 2026: settlements are now a running cost rather than a single far-off event.  The class
+# action (filed Jun 2026) and remaining state-AG suits are modelled as one further resolution.
+lit_lam       = 0.8
+lit_loss_mean = 0.4
+lit_loss_sdlog = 0.7
+lit_sent_mean = 0.02
+lit_sent_sd   = 0.02
+
+# --- scenarios ---------------------------------------------------------------------
+# fcf27 = bookings27 x fcf_margin27.  FY26 bookings tracking ~$7.0B (Q3 $1.70B, -12% YoY;
+# Q4 guided $1.89-2.00B, -10% to -15%); management: "some additional year over year growth"
+# into 2027.  FY26 FCF tracking ~$1.0-1.1B with Q4 guided negative on capex timing.
+# Probabilities below are the posterior written by rblxmc.update (prior 35/45/20).
+
+[[scenario]]
+key = "bear"
+name = "Structural impairment"
+prob = 0.1383
+bookings27 = 6.3
+fcf_margin27 = 0.111
+fcf27 = 0.70
+mult = 18.0
+cash_t = 4.4
+lit_scale = 1.5
+sigma = 0.39
+earn_sd = 0.230
+lam = 2.0
+jm = -0.10
+js = 0.08
+thesis = "The age check permanently shrank the funnel and GTA VI takes the older players it kept. Bookings keep falling through 2027 (-10% on top of a -12% Q3 and a -10..-15% Q4 guide), the 18+ marketing push does not pay back, settlement accruals keep running at ~$50M a quarter, and free cash flow compresses toward $0.7B as AI infrastructure capex stays elevated."
+
+[[scenario]]
+key = "base"
+name = "Trough, then stabilisation"
+prob = 0.5269
+bookings27 = 7.5
+fcf_margin27 = 0.1733
+fcf27 = 1.30
+mult = 23.0
+cash_t = 5.5
+lit_scale = 1.0
+sigma = 0.31
+earn_sd = 0.210
+lam = 1.0
+jm = -0.05
+js = 0.07
+thesis = "Q4 is the trough. Age-check coverage (64% of DAUs, 80%+ of US teens) stops rising as a headwind, retention is already the best since 2021, DAUs recover sequentially from the 138M Q3 base, and bookings return to mid-to-high single-digit growth in 2027 as adults (29% of verified DAUs, monetising 50%+ more) become a larger share. Free cash flow holds near $1.3B."
+
+[[scenario]]
+key = "bull"
+name = "Re-acceleration on ads + verified base"
+prob = 0.3348
+bookings27 = 8.7
+fcf_margin27 = 0.2184
+fcf27 = 1.90
+mult = 28.0
+cash_t = 6.1
+lit_scale = 0.6
+sigma = 0.36
+earn_sd = 0.210
+lam = 0.7
+jm = 0.02
+js = 0.08
+thesis = "The verified, older base is worth more than the users it cost. The ads 'inflection' (70%+ of top-100 games running sponsored ads) shows up as a disclosed revenue line, US 18+ DAUs (+18% YoY) keep compounding, bookings re-accelerate to +20%+ in 2027, and the multiple re-rates toward the $100 street high. The November rally was the market front-running this case."
+
+[[weight_set]]
+label = "posterior (this report)"
+weights = [0.1383, 0.5269, 0.3348]
+[[weight_set]]
+label = "prior, 31 Aug (35 / 45 / 20)"
+weights = [0.35, 0.45, 0.20]
+[[weight_set]]
+label = "joint print + level posterior (62 / 31 / 7)"
+weights = [0.624, 0.309, 0.067]
+[[weight_set]]
+label = "33 / 33 / 33"
+weights = [0.3333333333, 0.3333333333, 0.3333333334]
+[[weight_set]]
+label = "20 / 45 / 35"
+weights = [0.20, 0.45, 0.35]
+[[weight_set]]
+label = "15 / 40 / 45"
+weights = [0.15, 0.40, 0.45]
+[[weight_set]]
+label = "45 / 40 / 15"
+weights = [0.45, 0.40, 0.15]
+
+[report]
+ticker_label = "NYSE · RBLX"
+asof_label = "close, 27 Nov 2026"
+range52 = "$33.88 – $99.98"
+headline = "Three futures for Roblox, re-weighted by what the autumn showed"
+standfirst_html = "A jump-diffusion Monte Carlo over the next twelve months, anchored to three fundamental cases for what the mandatory age check did to the business — now updated for the Q3 print and the stock's round trip from $41 to $53, down to $43 on the print and back up to $57. The weights are no longer a pure judgment: they are the Bayesian posterior given the price the model was asked to explain."
+setup_head = "Where the story stands, 27 November 2026"
+print_history = "RBLX fell 18%, 29% and 18% on its last three prints"
+next_print_label = "the Q4 print on ~4 February"
+guidance_head = "Guidance is still quarterly only."
+guidance_note = "Full-year 2026 guidance was not reinstated at the Q3 print; the company guided Q4 bookings to $1.89–2.00B (−10% to −15%) and offered only 'some additional year over year growth' for 2027. The FY2027 anchors remain extrapolations."
+weights_limit_txt = "The posterior is only as good as the prior it updates and the model's claim that the price is informative about the regime. A 33% November rally in a print-free window is beyond anything the within-scenario dynamics generate, so the likelihood was applied with a tempering exponent of 0.5 — a stated judgment that about half of the move was regime information and half was sentiment and short covering (short interest fell from 25.8M to 17.4M shares over the quarter)."
+footer_sources_html = "prices as of the 27 Nov 2026 close · fundamentals from Roblox's Q3 2026 shareholder letter and 10-Q (quarter ended 30 Sep 2026) · the 10-year yield, the autumn FOMC decisions and the exact 2027 print dates were not verified for this update"
+barrier_labels = { "42.99" = "the $42.99 post-print close (the November rally given back)", "33.88" = "the $33.88 52-week low" }
+update_head = "What the last three months told the model"
+setup_html = [
+  "On 31 August this model priced Roblox at $40.86 with guidance withdrawn and the Q3 print six weeks away. The stock then rallied 30% into the print — $53.28 on 28 October — on nothing the model could see: no new fundamentals, falling short interest, and a street average target that peaked near $61.",
+  "The Q3 print itself (29 October, after the close) was the kind of event the model was built around. Bookings of $1.70B fell <b>12%</b> year over year but beat both the −14..−18% guide and the $1.62B consensus; revenue grew <b>16%</b>; free cash flow was $364M; 64% of daily actives were age-checked and adults — who monetise 50%+ more — were 29% of them. But DAUs fell <b>9%</b> year over year to 138M, the first annual decline in the company's history, Q4 bookings were guided to another <b>−10% to −15%</b> with a 'modest headwind' from GTA VI, and full-year guidance stayed withdrawn. The stock fell <b>18%</b> the next day to $42.99 — its third consecutive double-digit print-day drop.",
+  "Then November happened: a 33% rally in nineteen sessions with no print in them, capped by a five-day, +24% run into Thanksgiving after Oppenheimer raised its target to $55. The close on 27 November was $57.38, above every published target but the bull-case ones. Fundamentally the business is tracking between the bear and base cases; the market is pricing something closer to the bull case. Both are evidence, and the section below is how the model weighs them.",
+]
+update_html = [
+  "The model treats the print as the moment a scenario reveals itself, and it did: a −20% print-day move sits at the 52nd percentile of what the bear case expected for that day, the 5th percentile of the base case and the 1st of the bull (the bull case's mean first-print gap was +32%, the bear case's −26%). On that evidence alone the weights would have shifted hard toward bear.",
+  "The price level three months on says the opposite. Under each scenario the model has a distribution for the day-62 price; $57.38 sits at the 88th percentile of the base case and the 99th of the bear, but only the 54th of the bull. By Bayes' rule that observation moves the weights toward the bull case: untempered, 4 / 50 / 46. Taken literally it would also say the model is mis-specified — a 33% rally in a print-free month is a 4-sigma event under every scenario's diffusion — so the update uses a tempering exponent of 0.5 on the likelihood: the price is treated as half as informative as the model's own arithmetic claims. That gives the posterior in the table, 14 / 53 / 33, and it is the weight set this report runs on.",
+  "The two readings cannot be reconciled inside the model. Conditioning on the print-day move <i>and</i> the level together — the joint likelihood — gives 62 / 31 / 7, because the model treats a −20% print as near-impossible outside the bear case and the November rally as near-impossible everywhere, so the print dominates. This report takes the level as the better summary of what the market knows (the print is already inside it) and shows the joint posterior as a row in the weights table, where it swings the median by more than any other input. If you believe the print and not the rally, read that row.",
+]
+
+[update]
+day = 62
+price = 57.38
+temper = 0.5
+paths = 100000
+prior = [0.3500, 0.4500, 0.2000]
+posterior = [0.1383, 0.5269, 0.3348]
+posterior_untempered = [0.0444, 0.5007, 0.4549]
+keys = ["bear", "base", "bull"]
+blend = { percentile = 0.8498, P_at_or_above = 0.1502, p5 = 24.19, p50 = 41.66, p95 = 69.44 }
+[[update.scenarios]]
+key = "bear"
+prior = 0.35
+percentile = 0.98546
+p3m_median = 31.54591178894043
+p3m_p5 = 21.045804023742676
+p3m_p95 = 47.97944831848143
+density_price = 0.09568042205466323
+likelihood_ratio_vs_base = 0.11394280324255328
+posterior = 0.13832707450283643
+posterior_untempered = 0.04437472184899916
+[[update.scenarios]]
+key = "base"
+prior = 0.45
+percentile = 0.88152
+p3m_median = 44.27728271484375
+p3m_p5 = 30.729727458953857
+p3m_p95 = 64.60660667419432
+density_price = 0.8397232587913921
+likelihood_ratio_vs_base = 1.0
+posterior = 0.5268757517059368
+posterior_untempered = 0.5007180109866639
+[[update.scenarios]]
+key = "bull"
+prior = 0.2
+percentile = 0.54124
+p3m_median = 56.03891563415527
+p3m_p5 = 37.610189247131345
+p3m_p95 = 83.93083915710449
+density_price = 1.7165180001741926
+likelihood_ratio_vs_base = 2.044147261854775
+posterior = 0.3347971737912268
+posterior_untempered = 0.45490726716433694

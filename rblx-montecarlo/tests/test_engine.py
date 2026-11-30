@@ -105,7 +105,7 @@ def test_garch_unconditional_variance():
 def test_weighted_stats_matches_percentile(cfg):
     rng = np.random.default_rng(0)
     parts = [rng.lognormal(3.7, 0.4, 50_000) for _ in range(3)]
-    w = weighted_stats(parts, [1 / 3] * 3, cfg.spot, cfg.street_avg)
+    w = weighted_stats(parts, [1 / 3] * 3, cfg.spot, cfg.levels)
     pooled = np.concatenate(parts)
     assert abs(w["median"] - np.percentile(pooled, 50)) < 0.05
     assert abs(w["p5"] - np.percentile(pooled, 5)) < 0.05
@@ -116,3 +116,19 @@ def test_summary_keys(base_run):
     s = summary(base_run[3].term.numpy(), c.spot)
     for k in ("p5", "p50", "p95", "P_gain", "P_halved", "CVaR95", "realised_vol"):
         assert k in s
+
+
+def test_bayes_update_prefers_the_scenario_whose_median_is_observed(cfg):
+    """Observing a price at one scenario's 3-month median must give that scenario the largest
+    likelihood ratio; posteriors must sum to one; tempering must pull toward the prior."""
+    from rblxmc.update import bayes_update
+    c = replace(cfg, lit_lam=0.0)
+    u = bayes_update(c, 63, c.spot, paths=20_000, seed=3)     # throwaway to get medians
+    med_bull = next(r for r in u["scenarios"] if r["key"] == "bull")["p3m_median"]
+    u = bayes_update(c, 63, med_bull, paths=20_000, seed=3)
+    assert abs(sum(u["posterior"]) - 1) < 1e-9
+    best = max(u["scenarios"], key=lambda r: r["likelihood_ratio_vs_base"])["key"]
+    assert best == "bull", [(r["key"], r["likelihood_ratio_vs_base"]) for r in u["scenarios"]]
+    t = bayes_update(c, 63, med_bull, paths=20_000, seed=3, temper=0.5)
+    pb_full = u["posterior"][2]; pb_half = t["posterior"][2]; prior = c.scenarios[2].prob
+    assert prior <= pb_half <= pb_full, (prior, pb_half, pb_full)

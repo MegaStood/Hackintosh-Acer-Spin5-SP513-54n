@@ -85,6 +85,10 @@ class ModelConfig:
     iv30: float = 0.57                  # quoted 30-day implied vol, for the benchmark column
     barriers: tuple[float, ...] = (25.0, 33.88)
     street_avg: float = 48.32
+    street_high: float = 70.0
+    street_low: float = 30.0
+    report: dict = field(default_factory=dict)      # free-form prose/labels for the HTML report
+    update: dict | None = None                       # Bayesian update record (rblxmc.update)
     hist_bins: int = 90
     hist_range: tuple[float, float] = (0.0, 180.0)
     band_stride: int = 5
@@ -138,6 +142,10 @@ class ModelConfig:
         """Scenario with every within-scenario shock (diffusion, gaps, jump size) scaled by ``f``."""
         return replace(sc, sigma=sc.sigma * f, earn_sd=sc.earn_sd * f, js=sc.js * f)
 
+    @property
+    def levels(self) -> dict:
+        return {"target": self.street_avg, "high": self.street_high, "bars": list(self.barriers)}
+
     def factor_summary(self, sc: Scenario) -> dict:
         """Rough size of each v4 factor over the horizon, for the report."""
         t = self.horizon_years
@@ -168,6 +176,8 @@ class ModelConfig:
             m.update(raw.get(tbl, {}))
         scenarios = [Scenario(**s) for s in raw["scenario"]]
         wsets = [(w["label"], tuple(w["weights"])) for w in raw.get("weight_set", [])]
+        m["report"] = raw.get("report", {})
+        m["update"] = raw.get("update")
         for k in ("earn_days", "barriers", "hist_range", "vsens_factors", "repricing"):
             if k in m:
                 m[k] = tuple(m[k])

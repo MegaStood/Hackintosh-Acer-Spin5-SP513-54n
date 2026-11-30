@@ -121,3 +121,7 @@ weights = [0.45, 0.40, 0.15]
 [[weight_set]]
 label = "50 / 35 / 15"
 weights = [0.50, 0.35, 0.15]
+
+[report]
+asof_label = "close, 31 Aug 2026"
+range52 = "$33.88 – $142.00"

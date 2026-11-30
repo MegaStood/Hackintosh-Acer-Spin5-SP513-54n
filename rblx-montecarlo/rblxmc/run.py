@@ -100,11 +100,13 @@ def main(argv=None) -> None:
 
     # ------------------------------------------------------------ statistics (main rank)
     rng = np.random.default_rng(args.seed)
-    spot, sa = cfg.spot, cfg.street_avg
+    spot, sa = cfg.spot, cfg.levels
     out = dict(spot=spot, asof=cfg.asof, npaths=args.paths, ev0=cfg.ev0, evps0=cfg.evps0,
                cashps0=cfg.net_cash0 / cfg.shares0, shares=cfg.shares0, dilution=cfg.dilution,
                frac_q3=cfg.frac_q3, hist_range=list(cfg.hist_range), hist_bins=cfg.hist_bins,
-               weeks=cfg.grid, scenarios={}, config=cfg.to_dict())
+               weeks=cfg.grid, scenarios={}, config=cfg.to_dict(), levels=cfg.levels,
+               report=cfg.report, update=cfg.update, mcap=spot * cfg.shares0,
+               street_avg=cfg.street_avg, street_high=cfg.street_high, street_low=cfg.street_low)
     terms, weights = [], []
     for sc in cfg.scenarios:
         r = scen_out[sc.key]
@@ -116,6 +118,7 @@ def main(argv=None) -> None:
                   earn_sd=sc.earn_sd, mu=der.mu, lam=sc.lam, q3_mean=der.q3_mean, frac_q3=cfg.frac_q3,
                   gap_means=list(der.gap_means), schedule=list(cfg.schedule),
                   bookings27=sc.bookings27, fcf_margin27=sc.fcf_margin27, lit_scale=sc.lit_scale,
+                  thesis=sc.thesis, cash_t=sc.cash_t,
                   factors=cfg.factor_summary(sc),
                   med_trough=float(np.median(r.rmin.numpy()) / spot - 1),
                   h3m=summary(r.p3.numpy(), spot, sa), h6m=summary(r.p6.numpy(), spot, sa),

@@ -29,6 +29,7 @@ NEXT_PRINT = REP.get("next_print_label", "the Q3 print on ~29 October")
 GUIDANCE_NOTE = REP.get("guidance_note",
     "The FY2027 free cash flow anchors are extrapolations from a company that has explicitly "
     "declined to forecast itself. The FY2026 range it did give is $1.05–1.28B, against $1.35B in 2025.")
+IV_SOURCE = REP.get("iv_source_html", "implied volatility from Barchart")
 FOOTER_SOURCES = REP.get("footer_sources_html",
     'prices as of the 31 Aug 2026 close · fundamentals from Roblox\'s Q1 and Q2 2026 reports and the '
     '<a href="https://www.sec.gov/Archives/edgar/data/0001315098/000162828026051059/ex991-robloxq22026earnin.htm">Q2 2026 8-K</a>')
@@ -137,6 +138,21 @@ WEIGHTS_LIMIT_TXT = REP.get("weights_limit_txt",
 LEVF = EV0 / (EV0 + NET_CASH0)
 GAP_EQ_LO = min(SC[k]["earn_sd"] for k in KEYS) * LEVF * 100
 GAP_EQ_HI = max(SC[k]["earn_sd"] for k in KEYS) * LEVF * 100
+_ws = R["wsens"]
+_wlo = min(_ws, key=lambda w: w["med_ret"]); _whi = max(_ws, key=lambda w: w["med_ret"])
+_wband = max(w["median"] for w in _ws) - min(w["median"] for w in _ws)
+_vband = max(v["p50"] for v in R["vsens"]) - min(v["p50"] for v in R["vsens"])
+_wider = ", a wider band than any other input produces" if _wband > _vband else ""
+def _wlabel(w): return w["label"].split(" (")[0] if w["label"].startswith(("posterior", "prior", "joint")) else w["label"]
+if _whi["med_ret"] < 0:
+    WSENS_TXT = (f"every plausible weight set leaves the blended median below spot, from {_wlo['med_ret']*100:+.0f}% "
+                 f"({_wlabel(_wlo)}) to {_whi['med_ret']*100:+.0f}% ({_wlabel(_whi)}){_wider}")
+elif _wlo["med_ret"] > 0:
+    WSENS_TXT = (f"every plausible weight set puts the blended median above spot, from {_wlo['med_ret']*100:+.0f}% "
+                 f"({_wlabel(_wlo)}) to {_whi['med_ret']*100:+.0f}% ({_wlabel(_whi)}){_wider}")
+else:
+    WSENS_TXT = (f"across plausible weight sets the blended median swings from {_wlo['med_ret']*100:+.0f}% to "
+                 f"{_whi['med_ret']*100:+.0f}% against spot{_wider}")
 _la = [math.log(SC[k]["px_anchor"] / S0) for k in KEYS]; _pw = [SC[k]["prob"] for k in KEYS]
 _m = sum(a * w for a, w in zip(_la, _pw))
 ACROSS_SD = math.sqrt(sum(w * (a - _m) ** 2 for a, w in zip(_la, _pw)))
@@ -195,14 +211,42 @@ if UPD:
 </section>
 """
 
-EVENT_IV = (0.57**2 + 4 * (SC["base"]["earn_sd"] * R["evps0"] / S0) ** 2) ** 0.5
-
-
 # ---------------------------------------------------------------- tables
-def pc(x): return f"{x*100:.1f}%"
-def usd(x): return f"${x:,.2f}"
-
 RNE = R["risk_neutral_evt"]
+EVENT_IV = RNE["iv"]        # iv30 plus the configured earnings gaps, as computed by the run
+_dv = B["realised_vol"] - EVENT_IV
+VOL_REL = ("well below" if _dv < -0.08 else "somewhat below" if _dv < -0.03 else
+           "at" if _dv <= 0.03 else "somewhat above" if _dv <= 0.08 else "well above")
+if _dv < -0.03:
+    VOL_NET = ("That gap is of the order of the premium option-implied volatility usually carries over "
+               "realised volatility, so the set is roughly consistent with a physical-measure reading of "
+               "the options market — not a claim that options misprice the year.")
+else:
+    VOL_NET = ("Cutting the other way, option-implied volatility usually carries a premium over realised "
+               "volatility, which argues for a physical-measure number somewhat below the implied one. "
+               "Net: treat this scenario set as deliberately wide, not as a claim that options misprice the year.")
+
+# --- the market column: every comparison word is derived from the two distributions
+_dn_b, _dn_rn = math.log(B["p50"] / B["p5"]), math.log(RN["p50"] / RN["p5"])
+_up_b, _up_rn = math.log(B["p95"] / B["p50"]), math.log(RN["p95"] / RN["p50"])
+def _wn(a, b): return "wider" if a > b + 0.01 else "narrower" if a < b - 0.01 else "about as wide"
+_side_dn, _side_up = _wn(_dn_b, _dn_rn), _wn(_up_b, _up_rn)
+MKT_SPREAD = (f"the model is {_side_dn} than the benchmark on both sides" if _side_dn == _side_up else
+              f"the model is {_side_dn} than the benchmark on the downside and {_side_up} on the upside")
+_p5_gap = math.log(B["p5"] / RN["p5"]); _med_shift = math.log(B["p50"] / RN["p50"]); _spread_part = _p5_gap - _med_shift
+if abs(_spread_part) < 0.02:
+    MKT_DECOMP = "almost entirely because the whole distribution sits higher, not because its left tail is thinner"
+elif _spread_part > 0:
+    MKT_DECOMP = (f"partly because the whole distribution sits higher ({_med_shift:+.2f} log-units at the median) and "
+                  f"partly because its downside spread is tighter ({_spread_part:+.2f})")
+else:
+    MKT_DECOMP = (f"because the whole distribution sits higher ({_med_shift:+.2f} log-units at the median), which "
+                  f"more than offsets a fatter relative left tail ({_spread_part:+.2f})")
+MKT_DN_WORD = "less severe" if B["p5"] > RN["p5"] else "more severe"
+_up_agree = ((_up_b > _up_rn) == (B["P_gt_100"] > RN["P_gt_100"]))
+MKT_UP = ("On the upside both readings agree" if _up_agree else
+          "On the upside the two readings part company: relative spread says "
+          f"{_side_up}, absolute mass says {'more' if B['P_gt_100'] > RN['P_gt_100'] else 'less'} above $100")
 vsens_rows = ""
 for r in R["vsens"]:
     hi = ' class="hi"' if abs(r["f"] - 1.0) < 1e-9 else ""
@@ -388,7 +432,7 @@ for v in (20,40,60,80,100):
     mg.append(f'<text class="ax ay" x="{ML2-8}" y="{my(v)+3.5:.1f}">${v}</text>')
 for w, lb in [(0,"now"),(63,"+3m"),(126,"+6m"),(189,"+9m"),(252,"+12m")]:
     mg.append(f'<text class="ax axx" x="{mx(w):.1f}" y="{MT2+MPH+18}">{lb}</text>')
-mg.append(f'<line class="spot" x1="{ML2}" x2="{MW-MR2}" y1="{my(40.86):.1f}" y2="{my(40.86):.1f}"/>')
+mg.append(f'<line class="spot" x1="{ML2}" x2="{MW-MR2}" y1="{my(S0):.1f}" y2="{my(S0):.1f}"/>')
 for k in KEYS:
     pts = " ".join(f"{mx(w):.1f},{my(v):.1f}" for w, v in zip(MWK, MS[k]))
     mg.append(f'<polyline class="med s-{k}" points="{pts}"/>')
@@ -402,6 +446,8 @@ MEASURE = "\n".join(mg)
 
 # ================================================================ t vs Gaussian
 TL = json.load(open(f"{D}/tails.json"))
+KURT_ADJ = ("essentially mesokurtic" if abs(TL["mix_kurt"]) < 0.05 else
+            "very slightly <i>fat</i>-tailed" if TL["mix_kurt"] > 0 else "very slightly <i>thin</i>-tailed, not fat")
 TW, TH = 372, 250
 TLm, TRm, TTm, TBm = 42, 12, 16, 30
 TPW, TPH = TW-TLm-TRm, TH-TTm-TBm
@@ -711,7 +757,6 @@ footer a {{ color:var(--navy); }}
 </div></header>
 
 <div class="wrap">
-{UPDATE_HTML}
 <section>
   <div class="sechead"><h2>{REP.get("setup_head", "Why this is a scenario problem, not a forecast")}</h2>
     <span class="eyebrow">Setup</span></div>
@@ -719,6 +764,7 @@ footer a {{ color:var(--navy); }}
   {SETUP_HTML if SETUP_HTML else DEFAULT_SETUP}
   </div>
 </section>
+{UPDATE_HTML}
 
 
 <section>
@@ -731,9 +777,7 @@ footer a {{ color:var(--navy); }}
     <h3>The weights are the real assumption</h3>
     <p>{WEIGHTS_TXT} across bear, base and bull produces a probability-weighted anchor of
     <b>{usd(W_ANCHOR)}</b> — {ANCHOR_VS_STREET} the {usd(TARGET)} street average, and {("inside" if LOW_T <= W_ANCHOR <= HIGH else "outside")} the ${LOW_T:g}–${HIGH:g}
-    range of published targets. {("That agreement is a sanity check on the weights, not evidence they are right." if abs(W_ANCHOR-TARGET) < 3 else "The gap is the model disagreeing with the street, and the weights are where that disagreement lives.")} The table below is the honest error bar: across plausible weight sets the blended
-    median swings from double-digit loss to double-digit gain, a wider band than any other input
-    produces.</p>
+    range of published targets. {("That agreement is a sanity check on the weights, not evidence they are right." if abs(W_ANCHOR-TARGET) < 3 else "The gap is the model disagreeing with the street, and the weights are where that disagreement lives.")} The table below is the honest error bar: {WSENS_TXT}.</p>
   </div>
   <div class="panel" style="margin-top:18px">
     <div class="tblwrap">
@@ -877,7 +921,7 @@ footer a {{ color:var(--navy); }}
     <svg viewBox="0 0 {MW} {MH}" role="img"
       aria-label="Expected price over twelve months. The three scenarios fan apart under the real-world measure while the risk-neutral expectation rises only at the risk-free rate.">{MEASURE}</svg>
     <p class="note">The dashed line is the same model under the risk-neutral measure: it lands at
-    <b>${MS["q"][-1]:,.2f}</b>, which is exactly $40.86 × e<sup>0.04</sup> — the risk-free rate and
+    <b>${MS["q"][-1]:,.2f}</b>, which is exactly ${S0:,.2f} × e<sup>{CFGD["rf"]*CFGD.get("horizon_years", 1.0):g}</sup> — the risk-free rate and
     nothing else. That is the martingale property, and it is the reason a risk-neutral distribution
     is a pricing device rather than a forecast. The three solid lines each carry a drift chosen by
     a human being. That is the difference between this page and an option quote.</p>
@@ -909,18 +953,15 @@ footer a {{ color:var(--navy); }}
     within-scenario volatility is sized so the blended total lands at {pc(B["realised_vol"])}.
     Two things to hold in mind when comparing that with the quoted {IV30*100:.0f}% implied volatility: the
     quote is a <i>30-day</i> number covering a window with no earnings print in it, and adding the
-    model's four gaps to it gives an event-consistent one-year level near {EVENT_IV*100:.0f}% — so
-    the blend sits <i>at</i> the market's event-adjusted level, not above it. Cutting the other
-    way, option-implied volatility usually carries a premium over realised volatility, which argues
-    for a physical-measure number somewhat below the implied one. Net: treat this scenario set as
-    deliberately wide, not as a claim that options misprice the year.</li>
+    model's {len(CFGD["earn_days"])} gaps to it gives an event-consistent one-year level near {EVENT_IV*100:.0f}% — so
+    the blend sits <i>{VOL_REL}</i> the market's event-adjusted level. {VOL_NET}</li>
     <li><b>Drift is calibrated, not assumed — and most of it lands on the prints.</b>
     Each scenario's drift is solved so the median terminal enterprise value equals its
     fundamental anchor, with the expected headline-jump contribution netted out. Repricing does
     not accrue evenly in reality: the prints are the information events.
     So the model delivers {SCHED_TXT} of each scenario's log-repricing as the <i>means</i> of the
-    four earnings gaps ({SC["bear"]["q3_mean"]*100:+.0f}% at the first print in the bear case,
-    {SC["bull"]["q3_mean"]*100:+.0f}% in the bull) and spreads the remaining {SCHED_REST:.0f}%
+    four earnings gaps (a first-print gap centred at {(math.exp(SC["bear"]["q3_mean"])-1)*100:+.0f}% in the bear case,
+    {(math.exp(SC["bull"]["q3_mean"])-1)*100:+.0f}% in the bull) and spreads the remaining {SCHED_REST:.0f}%
     across the year. The 12-month median is unchanged by this; the 3-month distributions and the
     drawdown numbers are not.</li>
     <li><b>Volatility clusters.</b>
@@ -937,7 +978,7 @@ footer a {{ color:var(--navy); }}
     by about {SC["base"]["factors"]["macro_logsd"]*100:.0f}% log-vol without moving the anchors.
     <i>Bookings:</i> the anchors are FY27 bookings × FCF margin × multiple, and each path carries
     its own {CFGD["fund_sd"]*100:.0f}% log dispersion around the scenario's bookings forecast,
-    revealed at the prints — the Q3 gap is literally a bookings surprise.
+    revealed at the prints — the first print's gap is literally a bookings surprise.
     <i>Litigation:</i> one resolution event (securities class action, state-AG child-safety
     suits) arriving at rate {CFGD["lit_lam"]:.1f}/yr scaled by scenario, that takes a lognormal
     ${CFGD["lit_loss_mean"]:.1f}B out of cash and {CFGD["lit_sent_mean"]*100:.0f}% off EV
@@ -979,12 +1020,11 @@ footer a {{ color:var(--navy); }}
     volatility, and the absence of any equity risk premium under the risk-neutral measure. Use
     it to judge whether this scenario set is wider or narrower than what is priced, not as a
     competing target. Two statements are both true and easy to confuse. Measured as spread
-    <i>around its own median</i>, the model is wider than the benchmark on both sides (its 5th
-    percentile sits {math.log(B["p50"]/B["p5"]):.2f} log-units below its median versus
-    {math.log(RN["p50"]/RN["p5"]):.2f} for the benchmark). Measured in <i>absolute dollars</i>, the
-    model's downside is slightly less severe ({pc(B["P_halved"])} vs {pc(RN["P_halved"])} odds of
-    halving; 5th percentile {usd(B["p5"])} vs {usd(RN["p5"])}) — not because its left tail is
-    thinner, but because the whole distribution sits higher. On the upside both readings agree:
+    <i>around its own median</i>, {MKT_SPREAD} (its 5th
+    percentile sits {_dn_b:.2f} log-units below its median versus {_dn_rn:.2f} for the benchmark;
+    its 95th sits {_up_b:.2f} above versus {_up_rn:.2f}). Measured in <i>absolute dollars</i>, the
+    model's downside is {MKT_DN_WORD} ({pc(B["P_halved"])} vs {pc(RN["P_halved"])} odds of
+    halving; 5th percentile {usd(B["p5"])} vs {usd(RN["p5"])}) — {MKT_DECOMP}. {MKT_UP}:
     P(&gt;$100) is {pc(B["P_gt_100"])} against {pc(RN["P_gt_100"])}. Two caveats in the benchmark's
     disfavour: at the event-adjusted {RNE["iv"]*100:.0f}% the market's own numbers move to
     {pc(RNE["P_halved"])} odds of halving and {pc(RNE["P_gt_100"])} above $100, and a real option
@@ -1042,7 +1082,7 @@ footer a {{ color:var(--navy); }}
     <p>Correct, and worth being explicit about: the t distribution has zero skewness for ν &gt; 3,
     so it contributes fat tails on <i>both</i> sides equally. Every bit of asymmetry in this model
     comes from two places: the Poisson jumps having a negative mean, and the scenario-signed
-    mean of the Q3 gap. Setting the latter aside (it is deterministic repricing, not shock
+    mean of the first print's gap. Setting the latter aside (it is deterministic repricing, not shock
     asymmetry) and measuring across every other trading day, daily log-return skew is
     {TL["daily"]["base"]["skew"]:.2f} in the base case and {TL["daily"]["bear"]["skew"]:.2f} in
     the bear case, and it is exactly zero if the Poisson jumps are switched off. The other three
@@ -1060,17 +1100,18 @@ footer a {{ color:var(--navy); }}
     essentially gone; by twelve months the single-scenario distribution is
     <b>indistinguishable from lognormal</b> (skew {TL["base_skew"]:+.2f}, excess kurtosis
     {TL["base_kurt"]:+.2f}). The scheduled
-    earnings gaps are themselves Gaussian, so four of them sum to something Gaussian — they look
+    earnings gaps are Student-t({CFGD["gap_nu"]}), but they are four draws among roughly 250 and their
+    excess kurtosis is diluted by the diffusion variance at the annual horizon — they look
     fat-tailed only against the backdrop of quiet days.</p>
   </div>
   <div class="col" style="margin-top:22px">
     <p>So the Student-t choice earns its keep on path statistics — drawdowns, the probability of
-    touching $25, the shape of any given quarter — and earns almost nothing on the twelve-month
+    touching {bar_label(min(BARS))}, the shape of any given quarter — and earns almost nothing on the twelve-month
     percentiles at the top of this page. Those are driven by the drift calibration and the
     variance, not by the shock distribution.</p>
     <p>Which relocates the interesting question. The blended twelve-month distribution has skew
-    <b>{TL["mix_skew"]:+.2f}</b> and excess kurtosis <b>{TL["mix_kurt"]:+.2f}</b> in log terms — very slightly <i>thin</i>-tailed,
-    not fat. Its non-normality is not kurtosis at all; it is the three-way mixture pulling mass out
+    <b>{TL["mix_skew"]:+.2f}</b> and excess kurtosis <b>{TL["mix_kurt"]:+.2f}</b> in log terms — {KURT_ADJ}.
+    Its non-normality is not kurtosis at all; it is the three-way mixture pulling mass out
     to the shoulders, which is what the stacked distribution chart shows. The scenario weights, once
     again, are doing the work.</p>
   </div>
@@ -1114,7 +1155,7 @@ footer a {{ color:var(--navy); }}
 
 <footer>
   {NPATHS:,} paths per scenario, {CFGD.get("n_steps", 252)} daily steps, seed 20260901 · {FOOTER_SOURCES} ·
-  implied volatility from Barchart · not investment advice.
+  {IV_SOURCE} · not investment advice.
 </footer>
 </div>'''
 

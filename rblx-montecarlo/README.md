@@ -16,7 +16,7 @@ reviewer would ask for after reading the first report:
 | Brownian-bridge path stats | touch probabilities and drawdowns with intraday crossings | — |
 | `calibrate` | fits every shock parameter from a price CSV (or yfinance) | — |
 | `backtest` | rolling PIT / coverage test of the engine's 1-week / 1-month / 3-month bands | — |
-| `update` | Bayesian re-weighting of the scenarios on an observed price (and optionally the print-day move), with a tempering exponent; writes the posterior into a new config | — |
+| `update` | Bayesian re-weighting of the scenarios on an observed price (and optionally the print-day move), with a tempering exponent and a support diagnostic (kernel-weight sum, effective sample size) on every likelihood; writes the posterior into a new config | — |
 
 One code path, written in PyTorch, runs on a laptop CPU, one Spark, or N Sparks under `torchrun`.
 
@@ -59,7 +59,7 @@ open out/rblx-monte-carlo.html
 # 4. later: re-weight the scenarios on what the price did, without re-arguing the anchors
 cp configs/rblx_2026-09.toml configs/rblx_new.toml      # then edit spot / cash / shares / dates / [report]
 python -m rblxmc.update --config configs/rblx_2026-09.toml --day 62 --price 57.38 \
-    --temper 0.5 [--print-move -0.199] --write-toml configs/rblx_new.toml
+    --temper 0.5 --paths 2000000 [--print-move -0.199] --write-toml configs/rblx_new.toml
 python -m rblxmc.run --config configs/rblx_new.toml --paths 2000000 --out out-new
 ```
 
@@ -69,7 +69,11 @@ likelihood of the observed price (Gaussian kernel in log space) and sets each sc
 writes is rendered by the report as an "Update" section with the scorecard. `--print-move`
 conditions on the first print-day move as well (joint 2-D kernel). Note that the two can
 disagree badly when the path contains moves the within-scenario dynamics cannot produce — the
-Nov-2026 update is the worked example: the −20% print said bear, the $57 level said bull.
+Nov-2026 update is the worked example: the −20% print said bear, the $57 level said bull. Each
+likelihood is printed with the kernel-weight sum and Kish effective sample size behind it, and
+the command warns when a scenario's likelihood rests on fewer than ~30 paths' worth of kernel
+mass: that is the joint estimate's situation even at 2M paths (the observation is a corner few
+paths reach), so quote it with its seed-to-seed spread rather than to the point.
 
 On a Spark step 3 takes seconds at 2M paths/scenario (`--chunk` defaults to 1M on CUDA);
 20M paths is a couple of minutes. Two Sparks over the ConnectX-7 link:
@@ -98,12 +102,13 @@ bookings dispersion, and the litigation prior. The report says which is which.
 
 ## Validation done here (CPU; no GPU in the authoring sandbox)
 
-- `pytest -q` — 12 tests: median hits the anchor with all factors on and litigation off;
+- `pytest -q` — 14 tests: median hits the anchor with all factors on and litigation off;
   litigation is a drag bounded by its expected value; bridge touch probability agrees with
   the sampled bridge minimum; determinism; multi-rank merge; GARCH unconditional variance;
   **parameter recovery** on 8 synthetic years (σ within 12%, gap sd within 30%, GARCH
   persistence within 0.12, ν within range); **backtest coverage** on synthetic data
-  (90% band covers 90% ± 6%, KS p > 0.01).
+  (90% band covers 90% ± 6%, KS p > 0.01); the Bayesian update prefers the scenario whose
+  median is observed, and a truncated `prices_at` run delivers the bookings remainder pro rata.
 - v3 (no factors, constant vol) agrees with `reference/mc.py` on every statistic to Monte
   Carlo noise; a 2-process gloo `torchrun` reproduces the single-process results.
 - The CUDA/NCCL path is the same code with `device="cuda"`; it was not executed on a GB10

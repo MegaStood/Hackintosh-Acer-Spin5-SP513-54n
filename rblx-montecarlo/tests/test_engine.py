@@ -132,3 +132,17 @@ def test_bayes_update_prefers_the_scenario_whose_median_is_observed(cfg):
     t = bayes_update(c, 63, med_bull, paths=20_000, seed=3, temper=0.5)
     pb_full = u["posterior"][2]; pb_half = t["posterior"][2]; prior = c.scenarios[2].prob
     assert prior <= pb_half <= pb_full, (prior, pb_half, pb_full)
+
+
+def test_prices_at_delivers_the_bookings_remainder_pro_rata(cfg):
+    """A simulation truncated at day d (rblxmc.update.prices_at) must deliver only d/N of the
+    linear remainder of the per-path bookings deviation, not the whole 12-month remainder."""
+    from rblxmc.update import prices_at
+    c = replace(no_lit(cfg), rate_vol=0.0, net_cash0=0.0)                 # price = EV / shares
+    sc = replace(base_of(c), sigma=1e-6, earn_sd=0.0, lam=0.0, cash_t=0.0)  # only the bookings term moves
+    der = c.derive(sc)
+    d = 20                                                                 # before the first print
+    px = prices_at(c, sc, der, [d], 40_000, seed=5)[d]
+    got = float(np.log(px).std())
+    want = c.fund_sd * sc.fund_scale * (1.0 - sum(c.schedule)) * d / c.n_steps
+    assert abs(got / want - 1.0) < 0.1, (got, want)
